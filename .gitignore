@@ -10,3 +10,15 @@ build/
 .mypy_cache/
 .pytest_cache/
 /tmp/khabar_audio/
+.agent/
+.gsd/
+.gemini/
+adapters/
+scripts/
+model_capabilities.yaml
+GSD-STYLE.md
+PROJECT_RULES.md
+__pycache__/
+venv/
+.env
+/tmp/
