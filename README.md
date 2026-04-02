@@ -2,7 +2,7 @@
 
 > **"Aapke gaon ki awaaz, roz subah 9 baje."**
 
-A hyperlocal voice news agent for Telegram. Send your pincode once — every morning at 9am, receive a 60-second voice note of the top 5 news stories from your exact district, in Hindi, completely free.
+A hyperlocal voice news agent for Telegram. Send your pincode once — every morning at 9am, receive a 2-minute Hinglish voice note of the top news stories and weather from your exact district, completely free.
 
 ---
 
@@ -13,7 +13,7 @@ A hyperlocal voice news agent for Telegram. Send your pincode once — every mor
 - Python 3.12+
 - Docker & Docker Compose
 - A Telegram Bot token from [@BotFather](https://t.me/BotFather)
-- A Google AI Studio API key from [aistudio.google.com](https://aistudio.google.com)
+- An xAI Grok API key from [console.x.ai](https://console.x.ai)
 - [ngrok](https://ngrok.com) for webhook tunneling
 
 ### 1. Clone & Configure
@@ -28,9 +28,11 @@ Edit `.env` with your credentials:
 
 ```env
 TELEGRAM_TOKEN=your-telegram-bot-token
-GEMINI_API_KEY=your-google-ai-studio-key
+GROK_API_KEY=your-xai-grok-api-key
 DATABASE_URL=postgresql+asyncpg://khabar:khabar_secret@localhost:5432/khabar_db
 APP_URL=https://your-ngrok-url.ngrok-free.app
+AUDIO_DIR=/tmp/khabar_audio
+TTS_VOICE=hi-IN-MadhurNeural
 ```
 
 ### 2. Start PostgreSQL
@@ -77,25 +79,6 @@ This starts both PostgreSQL and the Khabar AI app.
 
 ---
 
-## Kubernetes Deployment
-
-```bash
-# Build image
-docker build -t khabar-ai:latest .
-
-# For Kind cluster
-kind load docker-image khabar-ai:latest
-
-# Apply manifests
-kubectl apply -f k8s/secrets.yaml      # Edit with real values first!
-kubectl apply -f k8s/configmap.yaml
-kubectl apply -f k8s/postgres.yaml
-kubectl apply -f k8s/deployment.yaml
-kubectl apply -f k8s/service.yaml
-```
-
----
-
 ## Architecture
 
 ```
@@ -118,12 +101,13 @@ TELEGRAM API
   │  APScheduler     │
   │  (scheduler.py)  │
   │                  │
-  │  8:30 AM IST     │──▶ LangChain Agent (agent.py)
-  │                  │    ├── Tool: search_local_news()
-  │                  │    ├── Tool: verify_hyperlocal()
-  │                  │    ├── Tool: write_hinglish_script()
-  │                  │    ├── Tool: fallback_state_news()
-  │                  │    └── edge-tts → .ogg (voice.py)
+  │  8:30 AM IST     │──▶ News Pipeline (agent.py)
+  │                  │    ├── fetch_news_for_city()
+  │                  │    │    ├── OR searches
+  │                  │    │    └── Content Filter
+  │                  │    ├── fetch_weather()
+  │                  │    ├── Grok-3-mini Script Gen
+  │                  │    └── edge-tts → .mp3 (voice.py)
   │                  │
   │  9:00 AM IST     │──▶ asyncio.gather → deliver to ALL users
   └──────────────────┘
@@ -161,44 +145,20 @@ _*Admin endpoints are unauthenticated in this demo build. Add auth before produc
 
 ---
 
-## Project Structure
+## Tech Stack — Modern & Lightweight
 
-```
-khabar-ai/
-├── main.py              # FastAPI app, webhook, state machine
-├── database.py          # SQLAlchemy async models
-├── agent.py             # LangChain tool-calling agent
-├── scheduler.py         # APScheduler (8:30 cache, 9:00 deliver)
-├── voice.py             # Edge TTS → OGG OPUS generation
-├── config.py            # Pydantic settings
-├── requirements.txt     # Python dependencies
-├── Dockerfile           # Python 3.12-slim + ffmpeg
-├── docker-compose.yml   # Full-stack local dev
-├── .env.example         # Environment template
-└── k8s/
-    ├── secrets.yaml     # API keys (edit before apply!)
-    ├── configmap.yaml   # Non-secret configuration
-    ├── postgres.yaml    # PostgreSQL + PVC
-    ├── deployment.yaml  # App deployment
-    └── service.yaml     # LoadBalancer service
-```
-
----
-
-## Tech Stack — 100% Free
-
-| Layer | Technology | Cost |
-|-------|-----------|------|
-| Web Framework | FastAPI (Python) | Free |
-| Telegram | python-telegram-bot | Free |
-| Database | PostgreSQL / Neon.tech | Free tier |
-| ORM | SQLAlchemy + asyncpg | Free |
-| AI Brain | LangChain + Gemini 1.5 Flash | Free (1M tokens/day) |
-| News Source | Google News RSS + DuckDuckGo | Free, no key |
-| Pincode | api.postalpincode.in | Free, no key |
-| Voice | edge-tts (Microsoft Neural) | Free, no key |
-| Scheduler | APScheduler | Free |
-| Container | Docker + Kubernetes | Free |
+| Layer | Technology |
+|-------|-----------|
+| **Web Framework** | FastAPI (Python 3.12) |
+| **Telegram API** | python-telegram-bot |
+| **Database** | PostgreSQL + asyncpg + SQLAlchemy 2.0 |
+| **AI LLM** | Grok (xAI `grok-3-mini`) via OpenAI SDK |
+| **News Sources** | Google News RSS + DuckDuckGo |
+| **Weather** | wttr.in |
+| **Pincode Lookup**| api.postalpincode.in |
+| **Voice TTS** | edge-tts (Microsoft Neural MP3) |
+| **Scheduler** | APScheduler |
+| **Deployment** | Docker Compose + Kubernetes Manifests |
 
 ---
 
