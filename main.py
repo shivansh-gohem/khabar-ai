@@ -45,6 +45,9 @@ logger = logging.getLogger("khabar")
 settings = get_settings()
 bot = Bot(token=settings.TELEGRAM_TOKEN)
 
+# In-memory lock to prevent duplicate pipeline runs for the same city
+_pipeline_in_progress: set[str] = set()
+
 
 # ---------------------------------------------------------------------------
 # Lifespan
@@ -275,10 +278,19 @@ async def handle_message(update: Update) -> None:
 
         # --- No cache? Fetch on-demand ---
         if cache is None:
+            # Prevent duplicate parallel pipelines for the same city
+            if user.city in _pipeline_in_progress:
+                await bot.send_message(
+                    chat_id=chat_id,
+                    text="⏳ Aapki khabrein already generate ho rahi hain... bas thoda aur ruko! 🎙️",
+                )
+                return
+
             await bot.send_message(
                 chat_id=chat_id,
                 text="⏳ Aapke liye khabrein fetch ho rahi hain... thoda ruko! 🎙️",
             )
+            _pipeline_in_progress.add(user.city)
             try:
                 script, audio_path = await run_news_pipeline(user.city, user.state)
                 # Cache it so other users in the same city get it instantly
@@ -295,6 +307,7 @@ async def handle_message(update: Update) -> None:
                     await session.refresh(cache)
                 logger.info("On-demand cache created for %s", user.city)
             except Exception as e:
+                _pipeline_in_progress.discard(user.city)
                 logger.error("On-demand news fetch failed for %s: %s", user.city, e)
                 await bot.send_message(
                     chat_id=chat_id,
@@ -304,6 +317,8 @@ async def handle_message(update: Update) -> None:
                     ),
                 )
                 return
+            finally:
+                _pipeline_in_progress.discard(user.city)
 
         # --- Deliver from cache (existing or freshly generated) ---
         if cache.audio_path:
@@ -312,7 +327,7 @@ async def handle_message(update: Update) -> None:
                     await bot.send_voice(
                         chat_id=chat_id,
                         voice=audio,
-                        caption=f"🎙️ {user.city} ki aaj ki Top 5 khabrein!",
+                        caption=f"🎙️ {user.city} ki aaj ki taaza khabrein!",
                     )
             except Exception as e:
                 logger.error("Failed to send cached audio: %s", e)

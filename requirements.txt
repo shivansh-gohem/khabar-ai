@@ -8,6 +8,7 @@ langchain==0.3.14
 langchain-google-genai==2.0.8
 langchain-core==0.3.29
 langchain-community==0.3.14
+groq==0.25.0
 duckduckgo-search==7.3.2
 edge-tts==7.0.2
 apscheduler==3.10.4

@@ -13,7 +13,7 @@ A hyperlocal voice news agent for Telegram. Send your pincode once — every mor
 - Python 3.12+
 - Docker & Docker Compose
 - A Telegram Bot token from [@BotFather](https://t.me/BotFather)
-- An xAI Grok API key from [console.x.ai](https://console.x.ai)
+- A Groq API key from [console.groq.com](https://console.groq.com) (free tier)
 - [ngrok](https://ngrok.com) for webhook tunneling
 
 ### 1. Clone & Configure
@@ -28,7 +28,7 @@ Edit `.env` with your credentials:
 
 ```env
 TELEGRAM_TOKEN=your-telegram-bot-token
-GROK_API_KEY=your-xai-grok-api-key
+GROQ_API_KEY=gsk_your-groq-api-key-here
 DATABASE_URL=postgresql+asyncpg://khabar:khabar_secret@localhost:5432/khabar_db
 APP_URL=https://your-ngrok-url.ngrok-free.app
 AUDIO_DIR=/tmp/khabar_audio
@@ -106,7 +106,7 @@ TELEGRAM API
   │                  │    │    ├── OR searches
   │                  │    │    └── Content Filter
   │                  │    ├── fetch_weather()
-  │                  │    ├── Grok-3-mini Script Gen
+  │                  │    ├── Groq LLM Script Gen (Llama 3.3 70B)
   │                  │    └── edge-tts → .mp3 (voice.py)
   │                  │
   │  9:00 AM IST     │──▶ asyncio.gather → deliver to ALL users
@@ -152,7 +152,7 @@ _*Admin endpoints are unauthenticated in this demo build. Add auth before produc
 | **Web Framework** | FastAPI (Python 3.12) |
 | **Telegram API** | python-telegram-bot |
 | **Database** | PostgreSQL + asyncpg + SQLAlchemy 2.0 |
-| **AI LLM** | Grok (xAI `grok-3-mini`) via OpenAI SDK |
+| **AI LLM** | Groq (free) — `llama-3.3-70b-versatile` |
 | **News Sources** | Google News RSS + DuckDuckGo |
 | **Weather** | wttr.in |
 | **Pincode Lookup**| api.postalpincode.in |

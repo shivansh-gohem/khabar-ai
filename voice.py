@@ -1,8 +1,9 @@
 """
-Text-to-Speech generation using Microsoft Edge TTS (hi-IN-MadhurNeural).
+Text-to-Speech generation using Microsoft Edge TTS (hi-IN-SwaraNeural).
 
-Generates .mp3 files directly — no ffmpeg dependency needed.
-Telegram's send_voice() handles MP3 fine in all clients.
+Generates .mp3 files with natural-sounding Indian Hindi voice.
+Edge TTS supports SSML-like prosody, proper pauses, and inflection —
+far superior to gTTS for radio-style bulletins.
 """
 
 import asyncio
@@ -18,17 +19,51 @@ from config import get_settings
 logger = logging.getLogger(__name__)
 settings = get_settings()
 
+# Warm, clear female Hindi voice — best for news bulletins
+VOICE = "hi-IN-SwaraNeural"
+# Slightly faster rate so the bulletin doesn't drag
+RATE = "+8%"
+# Slightly higher volume for clarity
+VOLUME = "+10%"
+
 
 def _clean_text(text: str) -> str:
-    """Remove markdown formatting and extra whitespace for cleaner TTS."""
+    """
+    Clean text for better TTS output.
+
+    - Strips markdown formatting
+    - Normalises whitespace
+    - Inserts natural pauses at paragraph boundaries
+    """
+    # Remove markdown formatting
     clean = re.sub(r'[*_#\[\]`]', '', text)
-    clean = re.sub(r'\s+', ' ', clean).strip()
+    # Collapse multiple spaces
+    clean = re.sub(r'[ \t]+', ' ', clean)
+    # Replace paragraph breaks with a pause marker (comma + space)
+    # Edge TTS naturally pauses at periods and commas
+    clean = re.sub(r'\n{2,}', '. ', clean)
+    clean = re.sub(r'\n', ' ', clean)
+    clean = clean.strip()
     return clean
+
+
+async def _generate_edge_tts(clean_script: str, mp3_path: str) -> None:
+    """Generate MP3 using edge-tts with natural Hindi voice."""
+    communicate = edge_tts.Communicate(
+        text=clean_script,
+        voice=VOICE,
+        rate=RATE,
+        volume=VOLUME,
+    )
+    await communicate.save(mp3_path)
 
 
 async def generate_audio(script: str, city: str) -> str:
     """
-    Generate an MP3 voice note from a Hinglish script using edge-tts.
+    Generate an MP3 voice note from a Hinglish script using Edge TTS.
+
+    Uses hi-IN-SwaraNeural — a warm, clear female Hindi voice with
+    natural inflection and proper pauses. Much clearer than gTTS.
 
     Args:
         script: The radio-style news script in Hinglish.
@@ -36,9 +71,6 @@ async def generate_audio(script: str, city: str) -> str:
 
     Returns:
         Absolute path to the generated .mp3 file.
-
-    Raises:
-        RuntimeError: If TTS generation fails.
     """
     os.makedirs(settings.AUDIO_DIR, exist_ok=True)
 
@@ -56,15 +88,12 @@ async def generate_audio(script: str, city: str) -> str:
         return mp3_path
 
     try:
-        logger.info("Generating TTS for %s (%d chars)...", city, len(clean_script))
-
-        communicate = edge_tts.Communicate(
-            text=clean_script,
-            voice=settings.TTS_VOICE,
-            rate="-3%",       # Slightly slower for clarity
-            volume="+15%",    # Louder for phone speakers
+        logger.info(
+            "Generating TTS (edge-tts, %s) for %s (%d chars)...",
+            VOICE, city, len(clean_script),
         )
-        await communicate.save(mp3_path)
+
+        await _generate_edge_tts(clean_script, mp3_path)
 
         file_size_kb = os.path.getsize(mp3_path) / 1024
         logger.info("Generated voice note: %s (%.1f KB)", mp3_path, file_size_kb)

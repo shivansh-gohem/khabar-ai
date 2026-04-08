@@ -13,8 +13,8 @@ class Settings(BaseSettings):
     # Google Gemini (kept for backward compat, not used in main pipeline)
     GEMINI_API_KEY: str = ""
 
-    # Grok / xAI (primary LLM for script generation)
-    GROK_API_KEY: str
+    # Groq (free, fast LLM inference — primary for script generation)
+    GROQ_API_KEY: str
 
     # Database
     DATABASE_URL: str  # e.g. postgresql+asyncpg://user:pass@host/db
