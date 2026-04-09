@@ -1,10 +1,10 @@
 """
 FastAPI application — Webhook handler for the Khabar AI Telegram bot.
 
+Prime-time national broadcast — no pincode, no local news.
 Conversation state machine:
 - /start or first message → AWAITING_NAME
-- Name received → AWAITING_PINCODE
-- Valid 6-digit pincode → REGISTERED (pincode lookup for city/state)
+- Name received → REGISTERED (instant — no pincode needed)
 - REGISTERED: NEWS/KHABAR, STOP/BAND, HELP/MADAD
 - UNSUBSCRIBED: any message → re-register (AWAITING_NAME)
 """
@@ -13,7 +13,6 @@ import logging
 from contextlib import asynccontextmanager
 from datetime import date
 
-import httpx
 from fastapi import FastAPI, Request, Response
 from sqlalchemy import select
 from telegram import Bot, Update
@@ -45,8 +44,11 @@ logger = logging.getLogger("khabar")
 settings = get_settings()
 bot = Bot(token=settings.TELEGRAM_TOKEN)
 
-# In-memory lock to prevent duplicate pipeline runs for the same city
-_pipeline_in_progress: set[str] = set()
+# In-memory lock to prevent duplicate pipeline runs
+_pipeline_in_progress = False
+
+# National broadcast cache key (single cache for everyone)
+NATIONAL_CACHE_KEY = "NATIONAL"
 
 
 # ---------------------------------------------------------------------------
@@ -68,7 +70,7 @@ async def lifespan(app: FastAPI):
     set_bot(bot)
     start_scheduler()
 
-    logger.info("🚀 Khabar AI is live!")
+    logger.info("🚀 Khabar AI Prime-Time is live!")
 
     yield
 
@@ -81,8 +83,8 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="Khabar AI",
-    description="Hyperlocal voice news agent for Telegram — Aapke gaon ki awaaz, roz subah 9 baje.",
-    version="1.0.0",
+    description="Prime-time national news broadcast on Telegram — Superfast 30, roz subah 9 baje.",
+    version="2.0.0",
     lifespan=lifespan,
 )
 
@@ -93,44 +95,16 @@ app = FastAPI(
 
 @app.get("/health")
 async def health():
-    return {"status": "ok", "service": "khabar-ai"}
+    return {"status": "ok", "service": "khabar-ai", "mode": "prime-time-national"}
 
 
 # ---------------------------------------------------------------------------
-# Pincode lookup
-# ---------------------------------------------------------------------------
-
-async def lookup_pincode(pincode: str) -> dict | None:
-    """
-    Resolve a pincode to city (district) + state using api.postalpincode.in.
-
-    Returns:
-        {"city": "...", "state": "..."} or None on failure.
-    """
-    try:
-        async with httpx.AsyncClient(timeout=10) as client:
-            resp = await client.get(f"https://api.postalpincode.in/pincode/{pincode}")
-            resp.raise_for_status()
-            data = resp.json()
-
-        if data and data[0].get("Status") == "Success":
-            po = data[0]["PostOffice"][0]
-            return {
-                "city": po.get("District", ""),
-                "state": po.get("State", ""),
-            }
-    except Exception as e:
-        logger.error("Pincode lookup failed for %s: %s", pincode, e)
-
-    return None
-
-
-# ---------------------------------------------------------------------------
-# Message handler — State Machine
+# Message handler — Simplified State Machine (no pincode)
 # ---------------------------------------------------------------------------
 
 async def handle_message(update: Update) -> None:
     """Route incoming Telegram messages through the conversation state machine."""
+    global _pipeline_in_progress
     message = update.message
     if message is None:
         return
@@ -159,9 +133,10 @@ async def handle_message(update: Update) -> None:
         await bot.send_message(
             chat_id=chat_id,
             text=(
-                "🎙️ *Namaste! Main Khabar AI hoon!*\n\n"
-                "Main roz subah 9 baje aapke ilaake ki "
-                "Top 5 khabrein voice mein bhejta hoon — bilkul free!\n\n"
+                "🎙️ *Namaskar! Main Khabar AI hoon!*\n\n"
+                "Main roz subah aapke liye India ki Top 30 khabrein "
+                "voice mein bhejta hoon — bilkul free!\n\n"
+                "National, International, Sports — sab kuch ek hi broadcast mein!\n\n"
                 "Shuru karte hain — aapka naam kya hai?"
             ),
             parse_mode=ParseMode.MARKDOWN,
@@ -189,7 +164,7 @@ async def handle_message(update: Update) -> None:
         return
 
     # ===================================================================
-    # STATE: AWAITING_NAME — Save name, ask for pincode
+    # STATE: AWAITING_NAME — Save name, REGISTER immediately (no pincode)
     # ===================================================================
     if user.status == UserStatus.AWAITING_NAME:
         name = text[:100]
@@ -197,62 +172,41 @@ async def handle_message(update: Update) -> None:
         async with async_session() as session:
             user = await session.get(User, chat_id)
             user.name = name
-            user.status = UserStatus.AWAITING_PINCODE
-            await session.commit()
-
-        await bot.send_message(
-            chat_id=chat_id,
-            text=(
-                f"Namaste *{name}*! 😊\n\n"
-                "Aapka 6-digit pincode kya hai?\n"
-                "_(Example: 480001)_"
-            ),
-            parse_mode=ParseMode.MARKDOWN,
-        )
-        return
-
-    # ===================================================================
-    # STATE: AWAITING_PINCODE — Validate, lookup, register
-    # ===================================================================
-    if user.status == UserStatus.AWAITING_PINCODE:
-        pincode = text.strip()
-
-        # Validate format
-        if not pincode.isdigit() or len(pincode) != 6:
-            await bot.send_message(
-                chat_id=chat_id,
-                text="❌ Yeh valid pincode nahi lag raha. Kripya 6-digit pincode enter karein:\n_(Example: 480001)_",
-                parse_mode=ParseMode.MARKDOWN,
-            )
-            return
-
-        # Lookup city + state
-        location = await lookup_pincode(pincode)
-        if location is None:
-            await bot.send_message(
-                chat_id=chat_id,
-                text="⚠️ Pincode lookup mein problem aayi. Kripya dobara try karein:",
-            )
-            return
-
-        # Register the user
-        async with async_session() as session:
-            user = await session.get(User, chat_id)
-            user.pincode = pincode
-            user.city = location["city"]
-            user.state = location["state"]
             user.status = UserStatus.REGISTERED
             await session.commit()
 
         await bot.send_message(
             chat_id=chat_id,
             text=(
-                "✅ *Perfect!*\n\n"
-                f"📍 Aapko *{location['city']}, {location['state']}* ki khabrein milenge.\n\n"
-                "Kal subah 9 baje se voice news shuru ho jayegi! 🎙️\n\n"
-                "Commands:\n"
-                "📰 *NEWS* — abhi khabrein sunein\n"
-                "🛑 *STOP* — unsubscribe"
+                f"Namaskar *{name}*! 🎙️\n\n"
+                "✅ Aap ab Khabar AI ke subscriber hain!\n\n"
+                "Roz subah 9 baje aapko milega:\n"
+                "📰 India ki Top National khabrein\n"
+                "🌍 International aur Geopolitics\n"
+                "⚽ Sports ki badi updates\n\n"
+                "Abhi sunne ke liye *NEWS* type karein!"
+            ),
+            parse_mode=ParseMode.MARKDOWN,
+        )
+        return
+
+    # ===================================================================
+    # STATE: AWAITING_PINCODE — Legacy: auto-register (pincode no longer needed)
+    # ===================================================================
+    if user.status == UserStatus.AWAITING_PINCODE:
+        # Old users stuck in this state — just register them
+        async with async_session() as session:
+            user = await session.get(User, chat_id)
+            user.status = UserStatus.REGISTERED
+            await session.commit()
+
+        await bot.send_message(
+            chat_id=chat_id,
+            text=(
+                "🎙️ *Khabar AI ab National Prime-Time broadcast karta hai!*\n\n"
+                "Aapko ab pincode ki zaroorat nahi — "
+                "India ki Top 30 khabrein seedha aapke Telegram par.\n\n"
+                "Abhi sunne ke liye *NEWS* type karein!"
             ),
             parse_mode=ParseMode.MARKDOWN,
         )
@@ -264,40 +218,38 @@ async def handle_message(update: Update) -> None:
 
     text_lower = text.lower().strip("/")
 
-    # --- NEWS / khabar --- Send today's news (cached or on-demand)
+    # --- NEWS / khabar --- Send today's national broadcast
     if text_lower in ("news", "khabar"):
         today = date.today()
 
         async with async_session() as session:
             cache_result = await session.execute(
                 select(CityCache)
-                .where(CityCache.city == user.city)
+                .where(CityCache.city == NATIONAL_CACHE_KEY)
                 .where(CityCache.cache_date == today)
             )
             cache = cache_result.scalar_one_or_none()
 
-        # --- No cache? Fetch on-demand ---
+        # --- No cache? Generate national broadcast on-demand ---
         if cache is None:
-            # Prevent duplicate parallel pipelines for the same city
-            if user.city in _pipeline_in_progress:
+            if _pipeline_in_progress:
                 await bot.send_message(
                     chat_id=chat_id,
-                    text="⏳ Aapki khabrein already generate ho rahi hain... bas thoda aur ruko! 🎙️",
+                    text="⏳ Broadcast already generate ho raha hai... bas thoda aur ruko! 🎙️",
                 )
                 return
 
             await bot.send_message(
                 chat_id=chat_id,
-                text="⏳ Aapke liye khabrein fetch ho rahi hain... thoda ruko! 🎙️",
+                text="⏳ Aapka Prime-Time broadcast taiyaar ho raha hai... 30 seconds ruko! 🎙️",
             )
-            _pipeline_in_progress.add(user.city)
+            _pipeline_in_progress = True
             try:
-                script, audio_path = await run_news_pipeline(user.city, user.state)
-                # Cache it so other users in the same city get it instantly
+                script, audio_path = await run_news_pipeline()
                 async with async_session() as session:
                     cache = CityCache(
-                        city=user.city,
-                        state=user.state,
+                        city=NATIONAL_CACHE_KEY,
+                        state="INDIA",
                         script=script,
                         audio_path=audio_path,
                         cache_date=today,
@@ -305,41 +257,41 @@ async def handle_message(update: Update) -> None:
                     session.add(cache)
                     await session.commit()
                     await session.refresh(cache)
-                logger.info("On-demand cache created for %s", user.city)
+                logger.info("National broadcast cache created")
             except Exception as e:
-                _pipeline_in_progress.discard(user.city)
-                logger.error("On-demand news fetch failed for %s: %s", user.city, e)
+                _pipeline_in_progress = False
+                logger.error("On-demand broadcast failed: %s", e)
                 await bot.send_message(
                     chat_id=chat_id,
                     text=(
-                        "❌ Khabrein fetch karne mein problem aayi.\n"
+                        "❌ Broadcast generate karne mein problem aayi.\n"
                         "Kripya thodi der baad dobara try karein."
                     ),
                 )
                 return
             finally:
-                _pipeline_in_progress.discard(user.city)
+                _pipeline_in_progress = False
 
-        # --- Deliver from cache (existing or freshly generated) ---
+        # --- Deliver from cache ---
         if cache.audio_path:
             try:
                 with open(cache.audio_path, "rb") as audio:
                     await bot.send_voice(
                         chat_id=chat_id,
                         voice=audio,
-                        caption=f"🎙️ {user.city} ki aaj ki taaza khabrein!",
+                        caption="🎙️ Khabar Superfast — Aaj ki Top 30 khabrein!",
                     )
             except Exception as e:
                 logger.error("Failed to send cached audio: %s", e)
                 await bot.send_message(
                     chat_id=chat_id,
-                    text=f"🎙️ *{user.city} ki khabrein:*\n\n{cache.script}",
+                    text=f"🎙️ *Khabar Superfast:*\n\n{cache.script}",
                     parse_mode=ParseMode.MARKDOWN,
                 )
         elif cache.script:
             await bot.send_message(
                 chat_id=chat_id,
-                text=f"🎙️ *{user.city} ki khabrein:*\n\n{cache.script}",
+                text=f"🎙️ *Khabar Superfast:*\n\n{cache.script}",
                 parse_mode=ParseMode.MARKDOWN,
             )
         return
@@ -367,22 +319,21 @@ async def handle_message(update: Update) -> None:
             chat_id=chat_id,
             text=(
                 "🎙️ *Khabar AI — Commands:*\n\n"
-                "📰 *NEWS* ya *KHABAR* — Aaj ki khabrein abhi sunein\n"
+                "📰 *NEWS* ya *KHABAR* — Aaj ki Top 30 khabrein sunein\n"
                 "🛑 *STOP* ya *BAND* — Unsubscribe karein\n"
                 "❓ *HELP* ya *MADAD* — Yeh menu dekhein\n\n"
-                f"📍 Aapka sheher: *{user.city}*\n"
-                "⏰ Roz subah 9 baje voice news aati hai!"
+                "⏰ Roz subah 9 baje Prime-Time broadcast aata hai!"
             ),
             parse_mode=ParseMode.MARKDOWN,
         )
         return
 
-    # --- Default --- Remind about 9am delivery
+    # --- Default --- Remind about broadcast
     await bot.send_message(
         chat_id=chat_id,
         text=(
-            f"Namaste {user.name}! 🙏\n\n"
-            f"Aapki {user.city} ki khabrein har subah 9 baje aayengi.\n"
+            f"Namaskar {user.name}! 🙏\n\n"
+            "Aapka Prime-Time broadcast har subah 9 baje aayega.\n"
             "Abhi sunne ke liye *NEWS* type karein.\n"
             "Help ke liye *MADAD* type karein."
         ),
@@ -414,9 +365,9 @@ async def telegram_webhook(request: Request) -> Response:
 
 @app.post("/admin/generate-caches")
 async def admin_generate_caches():
-    """Manually trigger cache generation for all cities."""
-    from scheduler import generate_city_caches
-    await generate_city_caches()
+    """Manually trigger national broadcast cache generation."""
+    from scheduler import generate_national_cache
+    await generate_national_cache()
     return {"status": "done"}
 
 

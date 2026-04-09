@@ -3,7 +3,7 @@ Text-to-Speech generation using Microsoft Edge TTS (hi-IN-SwaraNeural).
 
 Generates .mp3 files with natural-sounding Indian Hindi voice.
 Edge TTS supports SSML-like prosody, proper pauses, and inflection —
-far superior to gTTS for radio-style bulletins.
+far superior to gTTS for rapid-fire prime-time news bulletins.
 """
 
 import asyncio
@@ -19,11 +19,11 @@ from config import get_settings
 logger = logging.getLogger(__name__)
 settings = get_settings()
 
-# Warm, clear female Hindi voice — best for news bulletins
-VOICE = "hi-IN-SwaraNeural"
-# Slightly faster rate so the bulletin doesn't drag
-RATE = "+8%"
-# Slightly higher volume for clarity
+# Clear, authoritative male Hindi voice — bypasses SwaraNeural looping bugs
+VOICE = "hi-IN-MadhurNeural"
+# Rapid-fire anchor speed — lowered to +15% for stability
+RATE = "+15%"
+# Higher volume for punchy clarity
 VOLUME = "+10%"
 
 
@@ -32,19 +32,13 @@ def _clean_text(text: str) -> str:
     Clean text for better TTS output.
 
     - Strips markdown formatting
-    - Normalises whitespace
-    - Inserts natural pauses at paragraph boundaries
+    - Normalises whitespace (but preserves paragraph breaks for TTS chunking)
     """
     # Remove markdown formatting
     clean = re.sub(r'[*_#\[\]`]', '', text)
-    # Collapse multiple spaces
+    # Collapse multiple spaces (but NOT newlines)
     clean = re.sub(r'[ \t]+', ' ', clean)
-    # Replace paragraph breaks with a pause marker (comma + space)
-    # Edge TTS naturally pauses at periods and commas
-    clean = re.sub(r'\n{2,}', '. ', clean)
-    clean = re.sub(r'\n', ' ', clean)
-    clean = clean.strip()
-    return clean
+    return clean.strip()
 
 
 async def _generate_edge_tts(clean_script: str, mp3_path: str) -> None:

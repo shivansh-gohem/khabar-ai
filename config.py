@@ -16,6 +16,9 @@ class Settings(BaseSettings):
     # Groq (free, fast LLM inference — primary for script generation)
     GROQ_API_KEY: str
 
+    # NewsData (free tier, 200 requests/day — primary for accurate news sourcing)
+    NEWSDATA_API_KEY: str
+
     # Database
     DATABASE_URL: str  # e.g. postgresql+asyncpg://user:pass@host/db
 
