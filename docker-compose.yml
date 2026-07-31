@@ -30,6 +30,31 @@ services:
     volumes:
       - audio_cache:/tmp/khabar_audio
 
+  scheduler:
+    build: .
+    container_name: khabar-scheduler
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://khabar:khabar_secret@postgres:5432/khabar_db
+    command: python run_scheduler.py
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - audio_cache:/tmp/khabar_audio
+
+  ngrok:
+    image: ngrok/ngrok:latest
+    container_name: khabar-ngrok
+    restart: unless-stopped
+    command: http --url=reclusive-carie-croakingly.ngrok-free.dev app:8000
+    environment:
+      NGROK_AUTHTOKEN: ${NGROK_AUTHTOKEN:-}
+    ports:
+      - "4040:4040"
+    depends_on:
+      - app
+
 volumes:
   postgres_data:
   audio_cache:

@@ -1,8 +1,8 @@
 """
 APScheduler-based daily delivery scheduler for Khabar AI.
 
-Prime-time national broadcast:
-8:30 AM IST  → Generate ONE national broadcast (audio + script)
+Prime-time AI & Tech news broadcast:
+8:30 AM IST  → Generate ONE AI news broadcast (script)
 9:00 AM IST  → Deliver cached broadcast to ALL registered users
 """
 
@@ -15,7 +15,14 @@ from apscheduler.triggers.cron import CronTrigger
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
-from database import async_session, User, UserStatus, CityCache, DeliveryLog, DeliveryStatus
+from database import (
+    async_session,
+    User,
+    UserStatus,
+    DeliveryLog,
+    DeliveryStatus,
+    DailyBrief,
+)
 from agent import run_news_pipeline
 from config import get_settings
 
@@ -24,8 +31,8 @@ settings = get_settings()
 
 IST = timezone(timedelta(hours=5, minutes=30))
 
-# National cache key — single broadcast for everyone
-NATIONAL_CACHE_KEY = "NATIONAL"
+# AI News cache key — single broadcast for everyone
+NATIONAL_CACHE_KEY = "AI_NEWS"
 
 # Will be injected at startup from main.py
 _bot_instance = None
@@ -42,54 +49,51 @@ def set_bot(bot) -> None:
 # ---------------------------------------------------------------------------
 
 async def generate_national_cache() -> None:
-    """Generate the national prime-time broadcast (script + audio)."""
-    logger.info("=== Starting national broadcast generation ===")
+    """Generate the AI news prime-time broadcast (script)."""
+    logger.info("=== Starting AI news broadcast generation ===")
     today = date.today()
 
     # Check if already cached today
     async with async_session() as session:
         existing = await session.execute(
-            select(CityCache)
-            .where(CityCache.city == NATIONAL_CACHE_KEY)
-            .where(CityCache.cache_date == today)
+            select(DailyBrief)
+            .where(DailyBrief.broadcast_type == NATIONAL_CACHE_KEY)
+            .where(DailyBrief.cache_date == today)
         )
         if existing.scalar_one_or_none():
-            logger.info("National broadcast already cached for today")
+            logger.info("AI news broadcast already cached for today")
             return
 
     try:
         # Run the prime-time pipeline
-        script, audio_path = await run_news_pipeline()
+        script = await run_news_pipeline()
 
         # Store in cache
         async with async_session() as session:
-            cache_entry = CityCache(
-                city=NATIONAL_CACHE_KEY,
-                state="INDIA",
+            cache_entry = DailyBrief(
+                broadcast_type=NATIONAL_CACHE_KEY,
                 script=script,
-                audio_path=audio_path,
                 cache_date=today,
             )
             session.add(cache_entry)
             await session.commit()
             logger.info(
-                "National broadcast cached (%s, %d words)",
-                "audio" if audio_path else "text-only",
+                "AI news broadcast cached (%d words)",
                 len(script.split()),
             )
 
     except Exception as e:
-        logger.error("Failed to generate national broadcast: %s", e, exc_info=True)
+        logger.error("Failed to generate AI news broadcast: %s", e, exc_info=True)
 
-    logger.info("=== National broadcast generation complete ===")
+    logger.info("=== AI news broadcast generation complete ===")
 
 
 # ---------------------------------------------------------------------------
 # 9:00 AM — Deliver to all users
 # ---------------------------------------------------------------------------
 
-async def _deliver_to_user(chat_id: int, cache: CityCache) -> None:
-    """Deliver cached national broadcast to a single user."""
+async def _deliver_to_user(chat_id: int, cache: DailyBrief) -> None:
+    """Deliver a generated broadcast to a single user with retry logic."""
     if _bot_instance is None:
         logger.error("Bot instance not set — cannot deliver to %d", chat_id)
         return
@@ -98,19 +102,17 @@ async def _deliver_to_user(chat_id: int, cache: CityCache) -> None:
     error_msg = None
 
     try:
-        if cache.audio_path:
-            with open(cache.audio_path, "rb") as audio_file:
-                await _bot_instance.send_voice(
-                    chat_id=chat_id,
-                    voice=audio_file,
-                    caption="🎙️ Khabar Superfast — Aaj ki Top 30 khabrein!",
-                )
-        else:
-            await _bot_instance.send_message(
-                chat_id=chat_id,
-                text=f"🎙️ *Khabar Superfast:*\n\n{cache.script}",
-                parse_mode="Markdown",
-            )
+        if cache.script:
+            paragraphs = cache.script.split("\n\n")
+            chunk = ""
+            for p in paragraphs:
+                if len(chunk) + len(p) + 2 > 4000:
+                    await _bot_instance.send_message(chat_id=chat_id, text=chunk.strip(), parse_mode="Markdown")
+                    chunk = p + "\n\n"
+                else:
+                    chunk += p + "\n\n"
+            if chunk.strip():
+                await _bot_instance.send_message(chat_id=chat_id, text=chunk.strip(), parse_mode="Markdown")
 
         # Update last_delivered
         async with async_session() as session:
@@ -127,19 +129,17 @@ async def _deliver_to_user(chat_id: int, cache: CityCache) -> None:
         # Retry once after delay
         try:
             await asyncio.sleep(settings.RETRY_DELAY_SECONDS)
-            if cache.audio_path:
-                with open(cache.audio_path, "rb") as audio_file:
-                    await _bot_instance.send_voice(
-                        chat_id=chat_id,
-                        voice=audio_file,
-                        caption="🎙️ Khabar Superfast — Aaj ki Top 30 khabrein!",
-                    )
-            else:
-                await _bot_instance.send_message(
-                    chat_id=chat_id,
-                    text=f"🎙️ *Khabar Superfast:*\n\n{cache.script}",
-                    parse_mode="Markdown",
-                )
+            if cache.script:
+                paragraphs = cache.script.split("\n\n")
+                chunk = ""
+                for p in paragraphs:
+                    if len(chunk) + len(p) + 2 > 4000:
+                        await _bot_instance.send_message(chat_id=chat_id, text=chunk.strip(), parse_mode="Markdown")
+                        chunk = p + "\n\n"
+                    else:
+                        chunk += p + "\n\n"
+                if chunk.strip():
+                    await _bot_instance.send_message(chat_id=chat_id, text=chunk.strip(), parse_mode="Markdown")
             status = DeliveryStatus.SUCCESS
             error_msg = None
             logger.info("Retry succeeded for chat_id=%d", chat_id)
@@ -164,30 +164,28 @@ async def _deliver_to_user(chat_id: int, cache: CityCache) -> None:
 
 
 async def deliver_to_all_users() -> None:
-    """Deliver the national broadcast to all registered users."""
-    logger.info("=== Starting 9 AM national delivery ===")
+    """Deliver the AI news broadcast to all registered users."""
+    logger.info("=== Starting 9 AM AI news delivery ===")
     today = date.today()
 
-    # Fetch the national cache
+    # 2. Get today's AI news cache
     async with async_session() as session:
         cache_result = await session.execute(
-            select(CityCache)
-            .where(CityCache.city == NATIONAL_CACHE_KEY)
-            .where(CityCache.cache_date == today)
+            select(DailyBrief)
+            .where(DailyBrief.broadcast_type == NATIONAL_CACHE_KEY)
+            .where(DailyBrief.cache_date == today)
         )
         cache = cache_result.scalar_one_or_none()
 
-    if cache is None:
+    if not cache or not cache.script:
         # Generate on-the-fly if cache is missing
-        logger.warning("No national cache — generating now")
+        logger.warning("No AI news cache — generating now")
         try:
-            script, audio_path = await run_news_pipeline()
+            script = await run_news_pipeline()
             async with async_session() as session:
-                cache = CityCache(
-                    city=NATIONAL_CACHE_KEY,
-                    state="INDIA",
+                cache = DailyBrief(
+                    broadcast_type=NATIONAL_CACHE_KEY,
                     script=script,
-                    audio_path=audio_path,
                     cache_date=today,
                 )
                 session.add(cache)
@@ -205,15 +203,36 @@ async def deliver_to_all_users() -> None:
         )
         users = result.scalars().all()
 
-    logger.info("Delivering national broadcast to %d users", len(users))
+    logger.info("Delivering AI news broadcast to %d users", len(users))
 
     # Deliver to all concurrently
     tasks = [_deliver_to_user(user.chat_id, cache) for user in users]
     if tasks:
         await asyncio.gather(*tasks, return_exceptions=True)
 
-    logger.info("=== 9 AM national delivery complete ===")
+    logger.info("=== 9 AM AI news delivery complete ===")
 
+
+# ---------------------------------------------------------------------------
+# Database Cleanup
+# ---------------------------------------------------------------------------
+
+async def cleanup_old_data() -> None:
+    """Delete DailyBrief caches older than 3 days."""
+    from sqlalchemy import delete
+    logger.info("=== Starting old data cleanup ===")
+    
+    threshold_date = date.today() - timedelta(days=3)
+    try:
+        async with async_session() as session:
+            await session.execute(
+                delete(DailyBrief)
+                .where(DailyBrief.cache_date < threshold_date)
+            )
+            await session.commit()
+        logger.info("Cleaned up caches older than %s", threshold_date)
+    except Exception as e:
+        logger.error("Failed to clean up old data: %s", e)
 
 # ---------------------------------------------------------------------------
 # Scheduler setup
@@ -233,7 +252,7 @@ def start_scheduler() -> None:
             timezone=IST,
         ),
         id="generate_national_cache",
-        name="Generate national broadcast",
+        name="Generate AI news broadcast",
         replace_existing=True,
     )
 
@@ -246,7 +265,16 @@ def start_scheduler() -> None:
             timezone=IST,
         ),
         id="deliver_news",
-        name="Deliver national broadcast",
+        name="Deliver AI news broadcast",
+        replace_existing=True,
+    )
+
+    # 1:00 AM IST — Cleanup old caches
+    scheduler.add_job(
+        cleanup_old_data,
+        CronTrigger(hour=1, minute=0, timezone=IST),
+        id="cleanup_old_data",
+        name="Cleanup old data",
         replace_existing=True,
     )
 

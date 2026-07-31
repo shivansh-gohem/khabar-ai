@@ -13,9 +13,10 @@ import logging
 from contextlib import asynccontextmanager
 from datetime import date
 
-from fastapi import FastAPI, Request, Response
+from fastapi import FastAPI, Request, Response, Depends, HTTPException, Security
+from fastapi.security import APIKeyHeader
 from sqlalchemy import select
-from telegram import Bot, Update
+from telegram import Bot, Update, InlineKeyboardMarkup, InlineKeyboardButton
 from telegram.constants import ParseMode
 
 from config import get_settings
@@ -25,10 +26,10 @@ from database import (
     close_db,
     User,
     UserStatus,
-    CityCache,
+    DailyBrief,
 )
 from agent import run_news_pipeline
-from scheduler import set_bot, start_scheduler, stop_scheduler
+from scheduler import set_bot
 
 # ---------------------------------------------------------------------------
 # Logging
@@ -68,14 +69,12 @@ async def lifespan(app: FastAPI):
     logger.info("Webhook set to %s", webhook_url)
 
     set_bot(bot)
-    start_scheduler()
 
     logger.info("🚀 Khabar AI Prime-Time is live!")
 
     yield
 
     # --- Shutdown ---
-    stop_scheduler()
     await bot.delete_webhook()
     await close_db()
     logger.info("Khabar AI shut down gracefully.")
@@ -101,6 +100,65 @@ async def health():
 # ---------------------------------------------------------------------------
 # Message handler — Simplified State Machine (no pincode)
 # ---------------------------------------------------------------------------
+
+async def send_settings_menu(chat_id: int, user: User, edit_message_id: int = None) -> None:
+    interests = user.interests.split(",") if user.interests else []
+
+    keyboard = [
+        [
+            InlineKeyboardButton(f"AI Breakthroughs {'✅' if 'ai' in interests else ''}", callback_data="int_ai"),
+            InlineKeyboardButton(f"Tech Biz {'✅' if 'tech_biz' in interests else ''}", callback_data="int_tech_biz"),
+        ],
+        [
+            InlineKeyboardButton(f"Tech Policy {'✅' if 'tech_policy' in interests else ''}", callback_data="int_tech_policy"),
+        ]
+    ]
+    reply_markup = InlineKeyboardMarkup(keyboard)
+    text = "⚙️ *Settings*\n\nTap to toggle your preferences:"
+
+    if edit_message_id:
+        await bot.edit_message_text(
+            chat_id=chat_id,
+            message_id=edit_message_id,
+            text=text,
+            parse_mode=ParseMode.MARKDOWN,
+            reply_markup=reply_markup
+        )
+    else:
+        await bot.send_message(
+            chat_id=chat_id,
+            text=text,
+            parse_mode=ParseMode.MARKDOWN,
+            reply_markup=reply_markup
+        )
+
+async def handle_callback(query) -> None:
+    chat_id = query.message.chat_id
+    data = query.data
+
+    async with async_session() as session:
+        user = await session.get(User, chat_id)
+        if not user:
+            await query.answer("User not found.")
+            return
+
+        if data.startswith("int_"):
+            interest = data.split("_")[1]
+            current = user.interests.split(",") if user.interests else []
+            if interest in current:
+                current.remove(interest)
+            else:
+                current.append(interest)
+            
+            # Don't let them remove all interests
+            if not current:
+                await query.answer("You must select at least one interest!")
+                return
+
+            user.interests = ",".join(current)
+            await session.commit()
+            await query.answer(f"Toggled {interest}")
+            await send_settings_menu(chat_id, user, query.message.message_id)
 
 async def handle_message(update: Update) -> None:
     """Route incoming Telegram messages through the conversation state machine."""
@@ -133,10 +191,10 @@ async def handle_message(update: Update) -> None:
         await bot.send_message(
             chat_id=chat_id,
             text=(
-                "🎙️ *Namaskar! Main Khabar AI hoon!*\n\n"
-                "Main roz subah aapke liye India ki Top 30 khabrein "
-                "voice mein bhejta hoon — bilkul free!\n\n"
-                "National, International, Sports — sab kuch ek hi broadcast mein!\n\n"
+                "📰 *Namaskar! Main Khabar AI hoon!*\n\n"
+                "Main roz subah aapke liye Top AI aur Tech khabrein "
+                "text format mein bhejta hoon — bilkul free!\n\n"
+                "AI Breakthroughs, Startups, Tech Policy — sab kuch ek hi jagah!\n\n"
                 "Shuru karte hain — aapka naam kya hai?"
             ),
             parse_mode=ParseMode.MARKDOWN,
@@ -178,13 +236,13 @@ async def handle_message(update: Update) -> None:
         await bot.send_message(
             chat_id=chat_id,
             text=(
-                f"Namaskar *{name}*! 🎙️\n\n"
+                f"Namaskar *{name}*! 📰\n\n"
                 "✅ Aap ab Khabar AI ke subscriber hain!\n\n"
                 "Roz subah 9 baje aapko milega:\n"
-                "📰 India ki Top National khabrein\n"
-                "🌍 International aur Geopolitics\n"
-                "⚽ Sports ki badi updates\n\n"
-                "Abhi sunne ke liye *NEWS* type karein!"
+                "🤖 AI Breakthroughs\n"
+                "💼 Tech & Startups\n"
+                "🌐 Global Tech Policy\n\n"
+                "Abhi padhne ke liye *NEWS* type karein!"
             ),
             parse_mode=ParseMode.MARKDOWN,
         )
@@ -203,10 +261,10 @@ async def handle_message(update: Update) -> None:
         await bot.send_message(
             chat_id=chat_id,
             text=(
-                "🎙️ *Khabar AI ab National Prime-Time broadcast karta hai!*\n\n"
+                "📰 *Khabar AI ab AI-First ho gaya hai!*\n\n"
                 "Aapko ab pincode ki zaroorat nahi — "
-                "India ki Top 30 khabrein seedha aapke Telegram par.\n\n"
-                "Abhi sunne ke liye *NEWS* type karein!"
+                "AI aur Tech ki Top khabrein seedha aapke Telegram par.\n\n"
+                "Abhi padhne ke liye *NEWS* type karein!"
             ),
             parse_mode=ParseMode.MARKDOWN,
         )
@@ -224,9 +282,9 @@ async def handle_message(update: Update) -> None:
 
         async with async_session() as session:
             cache_result = await session.execute(
-                select(CityCache)
-                .where(CityCache.city == NATIONAL_CACHE_KEY)
-                .where(CityCache.cache_date == today)
+                select(DailyBrief)
+                .where(DailyBrief.broadcast_type == NATIONAL_CACHE_KEY)
+                .where(DailyBrief.cache_date == today)
             )
             cache = cache_result.scalar_one_or_none()
 
@@ -241,17 +299,15 @@ async def handle_message(update: Update) -> None:
 
             await bot.send_message(
                 chat_id=chat_id,
-                text="⏳ Aapka Prime-Time broadcast taiyaar ho raha hai... 30 seconds ruko! 🎙️",
+                text="⏳ Aapka Morning Brief taiyaar ho raha hai... 30 seconds ruko! 📰",
             )
             _pipeline_in_progress = True
             try:
-                script, audio_path = await run_news_pipeline()
+                script = await run_news_pipeline()
                 async with async_session() as session:
-                    cache = CityCache(
-                        city=NATIONAL_CACHE_KEY,
-                        state="INDIA",
+                    cache = DailyBrief(
+                        broadcast_type=NATIONAL_CACHE_KEY,
                         script=script,
-                        audio_path=audio_path,
                         cache_date=today,
                     )
                     session.add(cache)
@@ -273,27 +329,21 @@ async def handle_message(update: Update) -> None:
                 _pipeline_in_progress = False
 
         # --- Deliver from cache ---
-        if cache.audio_path:
-            try:
-                with open(cache.audio_path, "rb") as audio:
-                    await bot.send_voice(
-                        chat_id=chat_id,
-                        voice=audio,
-                        caption="🎙️ Khabar Superfast — Aaj ki Top 30 khabrein!",
-                    )
-            except Exception as e:
-                logger.error("Failed to send cached audio: %s", e)
-                await bot.send_message(
-                    chat_id=chat_id,
-                    text=f"🎙️ *Khabar Superfast:*\n\n{cache.script}",
-                    parse_mode=ParseMode.MARKDOWN,
-                )
-        elif cache.script:
-            await bot.send_message(
-                chat_id=chat_id,
-                text=f"🎙️ *Khabar Superfast:*\n\n{cache.script}",
-                parse_mode=ParseMode.MARKDOWN,
-            )
+        if cache.script:
+            # Telegram's limit is 4096. Chunk by double-newlines to avoid breaking Markdown.
+            paragraphs = cache.script.split("\n\n")
+            chunk = ""
+            for p in paragraphs:
+                if len(chunk) + len(p) + 2 > 4000:
+                    await bot.send_message(chat_id=chat_id, text=chunk.strip(), parse_mode=ParseMode.MARKDOWN)
+                    chunk = p + "\n\n"
+                else:
+                    chunk += p + "\n\n"
+            if chunk.strip():
+                try:
+                    await bot.send_message(chat_id=chat_id, text=chunk.strip(), parse_mode=ParseMode.MARKDOWN)
+                except Exception as e:
+                    logger.error(f"Failed to send final chunk: {e}")
         return
 
     # --- STOP / band --- Unsubscribe
@@ -313,16 +363,24 @@ async def handle_message(update: Update) -> None:
         )
         return
 
+    # --- SETTINGS / settings --- Delivery preferences
+    if text_lower in ("settings", "/settings"):
+        async with async_session() as session:
+            user = await session.get(User, chat_id)
+        await send_settings_menu(chat_id, user)
+        return
+
     # --- HELP / madad --- Show commands
     if text_lower in ("help", "madad"):
         await bot.send_message(
             chat_id=chat_id,
             text=(
-                "🎙️ *Khabar AI — Commands:*\n\n"
-                "📰 *NEWS* ya *KHABAR* — Aaj ki Top 30 khabrein sunein\n"
+                "📰 *Khabar AI — Commands:*\n\n"
+                "📰 *NEWS* ya *KHABAR* — Aaj ki taaza khabrein padhein\n"
+                "⚙️ */settings* — Delivery preferences change karein\n"
                 "🛑 *STOP* ya *BAND* — Unsubscribe karein\n"
                 "❓ *HELP* ya *MADAD* — Yeh menu dekhein\n\n"
-                "⏰ Roz subah 9 baje Prime-Time broadcast aata hai!"
+                "⏰ Roz subah 9 baje Morning Brief aata hai!"
             ),
             parse_mode=ParseMode.MARKDOWN,
         )
@@ -333,8 +391,8 @@ async def handle_message(update: Update) -> None:
         chat_id=chat_id,
         text=(
             f"Namaskar {user.name}! 🙏\n\n"
-            "Aapka Prime-Time broadcast har subah 9 baje aayega.\n"
-            "Abhi sunne ke liye *NEWS* type karein.\n"
+            "Aapka Morning Brief har subah 9 baje aayega.\n"
+            "Abhi padhne ke liye *NEWS* type karein.\n"
             "Help ke liye *MADAD* type karein."
         ),
         parse_mode=ParseMode.MARKDOWN,
@@ -351,7 +409,10 @@ async def telegram_webhook(request: Request) -> Response:
     try:
         data = await request.json()
         update = Update.de_json(data=data, bot=bot)
-        await handle_message(update)
+        if update.callback_query:
+            await handle_callback(update.callback_query)
+        elif update.message:
+            await handle_message(update)
     except Exception as e:
         logger.error("Webhook error: %s", e, exc_info=True)
 
@@ -363,7 +424,14 @@ async def telegram_webhook(request: Request) -> Response:
 # Admin endpoints (for testing / manual triggers)
 # ---------------------------------------------------------------------------
 
-@app.post("/admin/generate-caches")
+api_key_header = APIKeyHeader(name="X-API-Key")
+
+def verify_api_key(api_key: str = Security(api_key_header)):
+    if api_key != settings.ADMIN_API_KEY:
+        raise HTTPException(status_code=403, detail="Invalid API Key")
+    return api_key
+
+@app.post("/admin/generate-caches", dependencies=[Depends(verify_api_key)])
 async def admin_generate_caches():
     """Manually trigger national broadcast cache generation."""
     from scheduler import generate_national_cache
@@ -371,7 +439,7 @@ async def admin_generate_caches():
     return {"status": "done"}
 
 
-@app.post("/admin/deliver")
+@app.post("/admin/deliver", dependencies=[Depends(verify_api_key)])
 async def admin_deliver():
     """Manually trigger delivery to all users."""
     from scheduler import deliver_to_all_users

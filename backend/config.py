@@ -10,14 +10,29 @@ class Settings(BaseSettings):
     # Telegram
     TELEGRAM_TOKEN: str
 
+    # Admin API Key for securing /admin endpoints
+    ADMIN_API_KEY: str = "khabar_admin_secret"
+
     # Google Gemini (kept for backward compat, not used in main pipeline)
     GEMINI_API_KEY: str = ""
 
-    # Groq (free, fast LLM inference — primary for script generation)
-    GROQ_API_KEY: str
+    # LLM Providers Configuration
+    ACTIVE_LLM_PROVIDER: str = "groq" # groq, openai, ollama
+    
+    # Groq (free, fast LLM inference)
+    GROQ_API_KEY: str = ""
+    
+    # OpenAI 
+    OPENAI_API_KEY: str = ""
+    
+    # Ollama
+    OLLAMA_BASE_URL: str = "http://localhost:11434"
 
-    # NewsData (free tier, 200 requests/day — primary for accurate news sourcing)
+    # NewsData (free tier, 200 requests/day)
     NEWSDATA_API_KEY: str
+
+    # NewsAPI (optional, secondary source)
+    NEWSAPI_KEY: str = ""
 
     # Database
     DATABASE_URL: str  # e.g. postgresql+asyncpg://user:pass@host/db

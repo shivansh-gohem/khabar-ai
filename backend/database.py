@@ -63,15 +63,13 @@ class User(Base):
 
     chat_id = Column(BigInteger, primary_key=True, index=True)
     name = Column(String(255), nullable=True)
-    pincode = Column(String(10), nullable=True)
-    city = Column(String(255), nullable=True)
-    state = Column(String(255), nullable=True)
     status = Column(
         Enum(UserStatus, name="user_status"),
         default=UserStatus.NEW,
         nullable=False,
     )
     language = Column(String(10), default="hi", nullable=False)
+    interests = Column(String(255), default="national,world,sports", nullable=False)
     created_at = Column(
         DateTime(timezone=True),
         server_default=func.now(),
@@ -85,7 +83,6 @@ class DeliveryLog(Base):
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     chat_id = Column(BigInteger, nullable=False, index=True)
-    city = Column(String(255), nullable=True)
     delivered_at = Column(
         DateTime(timezone=True),
         server_default=func.now(),
@@ -98,14 +95,12 @@ class DeliveryLog(Base):
     error = Column(Text, nullable=True)
 
 
-class CityCache(Base):
-    __tablename__ = "city_cache"
+class DailyBrief(Base):
+    __tablename__ = "daily_brief"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
-    city = Column(String(255), nullable=False, index=True)
-    state = Column(String(255), nullable=True)
+    broadcast_type = Column(String(50), nullable=False, index=True)
     script = Column(Text, nullable=True)
-    audio_path = Column(String(512), nullable=True)
     cache_date = Column(Date, nullable=False, index=True)
     generated_at = Column(
         DateTime(timezone=True),
